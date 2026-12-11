@@ -39,6 +39,57 @@ function parseArabicDate(text) {
   return Date.UTC(year, month, day, hour - 2, minute);
 }
 
+function textOf(html) {
+  return decodeEntities(String(html || '').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+}
+
+const BOILERPLATE = /^(اقرأ|تابع|شاهد|موضوعات|الأكثر قراءة|اقرأ أيضاً|اقرأ أيضا|المصدر|إعلان|اضغط|شارك|تعليقات|newsletter)/i;
+
+function extractParagraphs(html) {
+  let body = String(html || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<(nav|header|footer|aside|form|iframe|svg)[\s\S]*?<\/\1>/gi, ' ');
+  const article = body.match(/<article[\s\S]*?<\/article>/i) || body.match(/<main[\s\S]*?<\/main>/i);
+  const block = article ? article[0] : body;
+  const paragraphs = [];
+  const re = /<p[^>]*>([\s\S]*?)<\/p>/gi;
+  let match;
+  while ((match = re.exec(block)) !== null) {
+    const text = textOf(match[1]);
+    if (text.length < 60 || BOILERPLATE.test(text)) continue;
+    if (paragraphs.indexOf(text) !== -1) continue;
+    paragraphs.push(text);
+    if (paragraphs.join(' ').length > 9000) break;
+  }
+  if (paragraphs.length >= 2) return paragraphs.slice(0, 14);
+
+  // صفحات مش بتستخدم <p>: نقسّم النص الخام على الأسطر الطويلة.
+  const raw = textOf(block.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|li|h2|h3)>/gi, '\n'));
+  const lines = raw.split(/\n|\u2022/).map((line) => line.trim())
+    .filter((line) => line.length > 70 && !BOILERPLATE.test(line));
+  return lines.slice(0, 12);
+}
+
+async function fetchArticle(url) {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    const response = await fetch(url, {
+      headers: { 'user-agent': UA, accept: 'text/html,application/xhtml+xml' },
+      signal: controller.signal,
+      redirect: 'follow'
+    });
+    clearTimeout(timer);
+    if (!response.ok) return [];
+    const html = await response.text();
+    return extractParagraphs(html);
+  } catch (error) {
+    return [];
+  }
+}
+
 function clean(text) {
   return decodeEntities(stripCdata(text).replace(/<[^>]*>/g, ' '));
 }
@@ -57,7 +108,7 @@ async function fetchText(url) {
 
 // 365scores — مجلة الموقع بالعربي (WordPress REST)
 async function from365Scores() {
-  const posts = await fetchJson('https://www.365scores.com/ar/news/magazine/wp-json/wp/v2/posts?per_page=16&_fields=id,date_gmt,link,title,featured_media');
+  const posts = await fetchJson('https://www.365scores.com/ar/news/magazine/wp-json/wp/v2/posts?per_page=16&_fields=id,date_gmt,link,title,featured_media,excerpt');
   const mediaIds = posts.map((p) => p.featured_media).filter(Boolean).slice(0, 20);
   let media = {};
   if (mediaIds.length) {
@@ -71,7 +122,8 @@ async function from365Scores() {
     link: post.link,
     source: '365scores',
     date: Date.parse(post.date_gmt + 'Z') || 0,
-    image: media[post.featured_media] || ''
+    image: media[post.featured_media] || '',
+    excerpt: textOf((post.excerpt || {}).rendered || '').slice(0, 220)
   }));
 }
 
@@ -84,12 +136,14 @@ async function fromYoum7() {
     const link = (item.match(/<link>([\s\S]*?)<\/link>/) || [])[1];
     const date = (item.match(/<pubDate>([\s\S]*?)<\/pubDate>/) || [])[1];
     const image = (item.match(/<enclosure[^>]*url="([^"]+)"/) || [])[1];
+    const description = (item.match(/<description>([\s\S]*?)<\/description>/) || [])[1];
     return {
       title: clean(title),
       link: decodeEntities(stripCdata(link)).trim(),
       source: 'اليوم السابع',
       date: parseArabicDate(clean(date)),
-      image: image || ''
+      image: image || '',
+      excerpt: textOf(stripCdata(description || '')).replace(/\s*المصدر:.*$/, '').slice(0, 220)
     };
   });
 }
@@ -105,14 +159,23 @@ async function fromSport360() {
     const image = (item.match(/<media:content[^>]*url="([^"]+)"/) || [])[1] ||
       (item.match(/<enclosure[^>]*url="([^"]+)"/) || [])[1] ||
       (item.match(/<img[^>]+src="([^"]+)"/) || [])[1] || '';
+    const description = (item.match(/<description>([\s\S]*?)<\/description>/) || [])[1];
     return {
       title: clean(title),
       link: decodeEntities(stripCdata(link)).trim(),
       source: 'سبورت 360',
       date: Date.parse(clean(date)) || 0,
-      image: image || ''
+      image: image || '',
+      excerpt: textOf(stripCdata(description || '')).slice(0, 220)
     };
   });
+}
+
+function hashId(value) {
+  let hash = 5381;
+  const text = String(value || '');
+  for (let i = 0; i < text.length; i++) hash = ((hash << 5) + hash + text.charCodeAt(i)) >>> 0;
+  return hash.toString(36);
 }
 
 export async function buildNews() {
@@ -133,16 +196,29 @@ export async function buildNews() {
       seen.add(key);
       return true;
     })
-    .slice(0, 40)
-    .map((item) => ({
-      title: item.title,
-      link: item.link,
-      source: item.source,
-      date: new Date(item.date).toISOString(),
-      image: item.image
-    }));
+    .slice(0, 40);
 
-  return items;
+  // نص الخبر كامل: بنجيبه من المصدر وننضفه، وبالتوازي عشان الوقت.
+  const withBodies = items;
+  let cursor = 0;
+  async function worker() {
+    while (cursor < withBodies.length) {
+      const item = withBodies[cursor++];
+      item.content = await fetchArticle(item.link);
+    }
+  }
+  await Promise.all(Array.from({ length: 8 }, worker));
+
+  return items.map((item) => ({
+    id: hashId(item.link),
+    title: item.title,
+    link: item.link,
+    source: item.source,
+    date: new Date(item.date).toISOString(),
+    image: item.image,
+    excerpt: item.excerpt || '',
+    content: item.content || []
+  }));
 }
 
 export async function onRequestGet(context) {

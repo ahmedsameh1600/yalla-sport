@@ -284,7 +284,7 @@
     var thumb = item.image
       ? '<img class="news__thumb" src="' + esc(item.image) + '" alt="" loading="lazy" onerror="this.classList.add(\'news__thumb--ph\');this.removeAttribute(\'src\')">'
       : '<span class="news__thumb news__thumb--ph">' + esc(item.source || 'خبر') + '</span>';
-    return '<a class="news__item" href="' + esc(item.link) + '" target="_blank" rel="noopener noreferrer">' + thumb +
+    return '<a class="news__item" href="#/news/' + esc(item.id) + '">' + thumb +
       '<span class="news__body"><span class="news__title">' + esc(item.title) + '</span>' +
       '<span class="news__meta"><span class="news__src">' + esc(item.source || '') + '</span>' + esc(ago(item.date)) + '</span></span></a>';
   }
@@ -412,6 +412,36 @@
       leaguePicker() + tableCard(state.league) + '</section>';
   }
 
+  function viewArticle(id) {
+    var items = state.news || [];
+    if (!items.length) return '<div class="skeleton" style="height:360px"></div>';
+    var item = null;
+    for (var i = 0; i < items.length; i++) if (String(items[i].id) === String(id)) { item = items[i]; break; }
+    if (!item) {
+      return '<section class="section"><div class="empty">الخبر مش موجود أو اتشال من القائمة. <a href="#/news" style="font-weight:700;text-decoration:underline">كل الأخبار</a></div></section>';
+    }
+    var body = (item.content || []);
+    var html = '<article class="article">' +
+      '<a class="article__back" href="#/news">→ كل الأخبار</a>' +
+      '<h1 class="article__title">' + esc(item.title) + '</h1>' +
+      '<div class="article__meta"><span class="news__src">' + esc(item.source || '') + '</span><span>' + esc(ago(item.date)) + '</span></div>';
+    if (item.image) {
+      html += '<img class="article__hero" src="' + esc(item.image) + '" alt="" onerror="this.remove()">';
+    }
+    if (body.length) {
+      html += '<div class="article__body">' + body.map(function (para) { return '<p>' + esc(para) + '</p>'; }).join('') + '</div>';
+    } else if (item.excerpt) {
+      html += '<div class="article__body"><p>' + esc(item.excerpt) + '</p></div>';
+      html += '<div class="notice">نص الخبر الكامل مش متاح عندنا دلوقتي — تقدر تقراه على المصدر.</div>';
+    } else {
+      html += '<div class="notice">نص الخبر مش متاح عندنا دلوقتي — تقدر تقراه على المصدر.</div>';
+    }
+    html += '<div class="article__foot"><span>المصدر: ' + esc(item.source || '') + '</span>' +
+      '<a class="article__source" href="' + esc(item.link) + '" target="_blank" rel="noopener noreferrer">الخبر الأصلي على ' + esc(item.source || 'المصدر') + ' ↗</a></div>' +
+      '</article>';
+    return html;
+  }
+
   function viewNews() {
     var items = state.news || [];
     return '<section class="section"><div class="section__head"><h2 class="section__title">آخر الأخبار</h2>' +
@@ -431,6 +461,7 @@
     else if (route === '/matches') html = viewMatches();
     else if (route === '/tables') html = viewTables();
     else if (route === '/news') html = viewNews();
+    else if (route === '/article') html = viewArticle(state.articleId);
     else html = viewHome();
     app.innerHTML = html;
 
@@ -447,13 +478,19 @@
     Array.prototype.forEach.call(document.querySelectorAll('#nav a'), function (a) {
       a.classList.toggle('is-active', a.getAttribute('data-route') === route);
     });
-    document.title = (route === '/tables' ? 'الترتيب' : route === '/news' ? 'الأخبار' : route === '/live' ? 'مباشر' : route === '/matches' ? 'المباريات' : 'يلا سبورت') + ' — يلا سبورت';
+    var titleMap = { '/tables': 'الترتيب', '/news': 'الأخبار', '/live': 'مباشر', '/matches': 'المباريات' };
+    document.title = (titleMap[route] || 'يلا سبورت') + ' — يلا سبورت';
   }
 
   function parseRoute() {
     var hash = location.hash.replace(/^#/, '');
+    state.articleId = null;
     if (!hash || hash === '/') return '/';
     var path = hash.split('?')[0];
+    if (path.indexOf('/news/') === 0) {
+      state.articleId = path.slice('/news/'.length);
+      return '/article';
+    }
     if (['/live', '/matches', '/tables', '/news'].indexOf(path) !== -1) return path;
     return '/';
   }
