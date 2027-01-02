@@ -179,13 +179,13 @@
   }
 
   function loadNews() {
-    return fetch('api/news', { cache: 'no-store' })
+    return fetch('/api/news', { cache: 'no-store' })
       .then(function (r) { if (!r.ok) throw new Error('api ' + r.status); return r.json(); })
-      .then(function (data) { applyNews(data.items); })
+      .then(function (data) { state.newsSources = data.sources || null; applyNews(data.items); })
       .catch(function () {
-        return fetch('news.json', { cache: 'no-store' })
+        return fetch('/news.json', { cache: 'no-store' })
           .then(function (r) { if (!r.ok) throw new Error('json ' + r.status); return r.json(); })
-          .then(function (data) { applyNews(data.items); })
+          .then(function (data) { state.newsSources = data.sources || null; applyNews(data.items); })
           .catch(function () { return from365News().catch(function () { render(); }); });
       });
   }
@@ -289,6 +289,17 @@
       '<span class="news__meta"><span class="news__src">' + esc(item.source || '') + '</span>' + esc(ago(item.date)) + '</span></span></a>';
   }
 
+  function newsHero(item) {
+    var img = item.image
+      ? '<img class="hero-news__img" src="' + esc(item.image) + '" alt="" loading="lazy" onerror="this.remove()">'
+      : '';
+    return '<a class="hero-news" href="#/news/' + esc(item.id) + '">' +
+      '<span class="hero-news__media">' + img + '</span>' +
+      '<span class="hero-news__body"><span class="hero-news__kicker">أهم خبر</span>' +
+      '<span class="hero-news__title">' + esc(item.title) + '</span>' +
+      '<span class="news__meta"><span class="news__src">' + esc(item.source || '') + '</span>' + esc(ago(item.date)) + '</span></span></a>';
+  }
+
   function newsList(items) {
     if (!items || !items.length) return '<div class="empty">مفيش أخبار جديدة دلوقتي. الصفحة بتحاول تاني كل دقيقتين.</div>';
     return '<div class="news">' + items.map(newsCard).join('') + '</div>';
@@ -348,7 +359,7 @@
     var live = allLive.filter(function (m) { return PRIORITY.indexOf(m.compId) !== -1; });
     var soon = (state.games || []).filter(function (m) { return m.phase === 'soon'; })
       .sort(function (a, b) { return rank(a) - rank(b) || a.start - b.start; }).slice(0, 9);
-    var news = (state.news || []).slice(0, 4);
+    var newsAll = (state.news || []);
 
     var html = statusLine();
 
@@ -373,7 +384,11 @@
       '</section>';
 
     html += '<section class="section"><div class="section__head"><h2 class="section__title">آخر الأخبار</h2>' +
-      '<a class="section__link" href="#/news">كل الأخبار</a></div>' + newsList(news) + '</section>';
+      '<a class="section__link" href="#/news">كل الأخبار</a></div>' +
+      (newsAll.length
+        ? newsHero(newsAll[0]) + newsHealth() + newsList(newsAll.slice(1, 7))
+        : '<div class="empty">مفيش أخبار جديدة دلوقتي. الصفحة بتحاول تاني كل دقيقتين.</div>') +
+      '</section>';
 
     html += '<section class="section"><div class="section__head"><h2 class="section__title">الدوري المصري</h2>' +
       '<a class="section__link" href="#/tables">الترتيب كامل</a></div>' + tableCard('552') + '</section>';
@@ -442,12 +457,21 @@
     return html;
   }
 
+  function newsHealth() {
+    var list = state.newsSources;
+    if (!list || !list.length) return '';
+    var missing = list.filter(function (x) { return !x.ok; }).map(function (x) { return x.name; });
+    if (!missing.length) return '';
+    return '<p class="muted" style="font-size:13px;margin:8px 0 0">مصدر مش متاح دلوقتي: ' + esc(missing.join('، ')) + '</p>';
+  }
+
   function viewNews() {
     var items = state.news || [];
     return '<section class="section"><div class="section__head"><h2 class="section__title">آخر الأخبار</h2>' +
       '<span class="muted">' + (state.newsAt ? 'آخر تحديث ' + clock(state.newsAt) : '') + '</span></div>' +
+      newsHealth() +
       newsList(items) +
-      '<div class="notice"><b>المصادر:</b> 365scores، اليوم السابع، سبورت 360. العناوين بتتحدث كل دقيقتين، والضغط عليها بيفتح الخبر على موقع المصدر.</div>' +
+      '<div class="notice"><b>المصادر:</b> 365scores، الجزيرة، BBC عربي. لو مصدر وقع بيظهر فوق. العناوين بتتحدث مع كل تحديث، والضغط على أي خبر بيفتح التفاصيل جوه يلا سبورت، ومصدر الخبر الأصلي متذكر في آخر الخبر.</div>' +
       '</section>';
   }
 
@@ -508,9 +532,29 @@
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });
 
+  /* ---------------- visitor counter ---------------- */
+
+  function loadStats() {
+    var hit = '1';
+    try {
+      if (sessionStorage.getItem('ys_visit')) hit = '0';
+      else sessionStorage.setItem('ys_visit', '1');
+    } catch (e) {}
+    fetch('/api/stats?hit=' + hit, { cache: 'no-store' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        var el = document.getElementById('visits');
+        if (!el || typeof data.visits !== 'number') return;
+        el.textContent = 'الزيارات: ' + data.visits.toLocaleString('en-US');
+        el.hidden = false;
+      })
+      .catch(function () {});
+  }
+
   state.route = parseRoute();
   loadGames();
   loadNews();
+  loadStats();
   setInterval(loadGames, 30000);
   setInterval(loadNews, 120000);
 })();

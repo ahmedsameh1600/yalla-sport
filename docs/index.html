@@ -6,11 +6,11 @@
 <title>يلا سبورت — نتائج مباشرة وأخبار الكورة أول بأول</title>
 <meta name="description" content="نتائج مباشرة، مباريات اليوم، ترتيب الدوريات، وآخر أخبار الكورة — بتتحدث لوحدها أول بأول.">
 <meta name="theme-color" content="#0b1622">
-<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/styles.css">
+<link rel="stylesheet" href="/assets/styles.css">
 </head>
 <body>
 <header class="top">
@@ -31,10 +31,10 @@
   </div>
   <nav class="wrap nav" id="nav" aria-label="أقسام الموقع">
     <a href="#/" data-route="/">الرئيسية</a>
-    <a href="#/news" data-route="/news">الأخبار</a>
     <a href="#/live" data-route="/live">مباشر</a>
     <a href="#/matches" data-route="/matches">المباريات</a>
     <a href="#/tables" data-route="/tables">الترتيب</a>
+    <a href="#/news" data-route="/news">الأخبار</a>
   </nav>
 </header>
 
@@ -47,12 +47,19 @@
 
 <footer class="foot wrap">
   <div class="foot__row">
-    <span>البيانات من 365scores، والأخبار من 365scores واليوم السابع وسبورت 360.</span>
+    <span>البيانات من 365scores، والأخبار من 365scores والجزيرة وBBC عربي.</span>
     <span id="stamp"></span>
   </div>
-  <div class="foot__row foot__muted">يلا سبورت — صفحة بتتحدث لوحدها. المواعيد بتوقيت القاهرة.</div>
+  <div class="foot__row foot__muted"><span>يلا سبورت — صفحة بتتحدث لوحدها. المواعيد بتوقيت القاهرة.</span><span class="foot__visits" id="visits" hidden></span></div>
+  <div class="foot__brand">
+    <span class="foot__lockup" dir="ltr">
+      <img class="foot__falcon" src="/assets/golden-falcon-mark.png" alt="" aria-hidden="true" width="40" height="40" loading="lazy" decoding="async">
+      <span class="foot__powered">Powered by <strong>Golden Falcon CO</strong></span>
+      <img class="foot__as" src="/assets/as-mark-black.png" alt="" aria-hidden="true" width="28" height="28" loading="lazy" decoding="async">
+    </span>
+  </div>
 </footer>
 
-<script src="assets/app.js" defer></script>
+<script src="/assets/app.js" defer></script>
 </body>
 </html>

@@ -171,6 +171,42 @@ async function fromSport360() {
   });
 }
 
+
+// الجزيرة نت — رياضة (RSS)
+async function fromAlJazeera() {
+  const xml = await fetchText('https://www.aljazeera.net/aljazeerarss/ar/sport');
+  return parseRss(xml, 'الجزيرة');
+}
+
+// BBC عربي — رياضة (RSS)
+async function fromBbcArabic() {
+  const xml = await fetchText('https://feeds.bbci.co.uk/arabic/sport/rss.xml');
+  return parseRss(xml, 'BBC عربي');
+}
+
+function parseRss(xml, source) {
+  const items = String(xml || '').match(/<item[\s\S]*?<\/item>/g) || [];
+  return items.map((item) => {
+    const title = (item.match(/<title>([\s\S]*?)<\/title>/) || [])[1];
+    const link = (item.match(/<link>([\s\S]*?)<\/link>/) || [])[1];
+    const date = (item.match(/<pubDate>([\s\S]*?)<\/pubDate>/) || [])[1];
+    const image = (item.match(/<media:content[^>]*url="([^"]+)"/) || [])[1] ||
+      (item.match(/<media:thumbnail[^>]*url="([^"]+)"/) || [])[1] ||
+      (item.match(/<enclosure[^>]*url="([^"]+)"/) || [])[1] ||
+      (item.match(/<img[^>]+src="([^"]+)"/) || [])[1] || '';
+    const description = (item.match(/<description>([\s\S]*?)<\/description>/) || [])[1];
+    const parsed = Date.parse(clean(date)) || parseArabicDate(clean(date));
+    return {
+      title: clean(title),
+      link: decodeEntities(stripCdata(link)).trim(),
+      source,
+      date: parsed,
+      image: image || '',
+      excerpt: textOf(stripCdata(description || '')).slice(0, 220)
+    };
+  });
+}
+
 function hashId(value) {
   let hash = 5381;
   const text = String(value || '');
@@ -178,16 +214,46 @@ function hashId(value) {
   return hash.toString(36);
 }
 
-export async function buildNews() {
-  const results = await Promise.allSettled([from365Scores(), fromYoum7(), fromSport360()]);
+const SOURCES = [
+  { id: '365scores', name: '365scores', load: from365Scores },
+  { id: 'aljazeera', name: 'الجزيرة', load: fromAlJazeera },
+  { id: 'bbc', name: 'BBC عربي', load: fromBbcArabic },
+  { id: 'youm7', name: 'اليوم السابع', load: fromYoum7 },
+  { id: 'sport360', name: 'سبورت 360', load: fromSport360 }
+];
+
+const CUTOFF_MS = 8 * 24 * 60 * 60 * 1000;
+const PER_SOURCE_CAP = 15;
+const TOTAL_CAP = 40;
+
+// يرجّع { items, sources } — sources بيقول كل مصدر جاب كام خبر وليه فشل.
+export async function buildNewsDetailed() {
+  const results = await Promise.allSettled(SOURCES.map((s) => s.load()));
+  const cutoff = Date.now() - CUTOFF_MS;
   const merged = [];
-  results.forEach((result) => {
-    if (result.status === 'fulfilled' && Array.isArray(result.value)) merged.push(...result.value);
+  const sources = [];
+
+  results.forEach((result, i) => {
+    const meta = SOURCES[i];
+    if (result.status !== 'fulfilled') {
+      sources.push({ id: meta.id, name: meta.name, ok: false, count: 0, fresh: 0, error: String((result.reason && result.reason.message) || result.reason || 'failed') });
+      return;
+    }
+    const rows = Array.isArray(result.value) ? result.value : [];
+    const fresh = rows.filter((r) => r && r.title && r.link && r.date >= cutoff);
+    sources.push({
+      id: meta.id,
+      name: meta.name,
+      ok: fresh.length > 0,
+      count: rows.length,
+      fresh: fresh.length,
+      error: fresh.length ? '' : (rows.length ? 'no items newer than 8 days' : 'empty feed')
+    });
+    merged.push(...rows);
   });
 
   const seen = new Set();
-  const cutoff = Date.now() - 8 * 24 * 60 * 60 * 1000;
-  const items = merged
+  const candidates = merged
     .filter((item) => item.title && item.link && item.date >= cutoff)
     .sort((a, b) => b.date - a.date)
     .filter((item) => {
@@ -195,54 +261,87 @@ export async function buildNews() {
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
-    })
-    .slice(0, 40);
+    });
 
-  // نص الخبر كامل: بنجيبه من المصدر وننضفه، وبالتوازي عشان الوقت.
-  const withBodies = items;
+  // حصة لكل مصدر: 15 خبر كحد أقصى، وبعدين نكمّل من الباقي بالأحدث — عشان مصدر واحد
+  // ما يبلعش القايمة كلها لما يكون بيجيب أخبار أكتر من غيره.
+  const perSource = {};
+  const picked = [];
+  const spare = [];
+  candidates.forEach((item) => {
+    const used = perSource[item.source] || 0;
+    if (used < PER_SOURCE_CAP && picked.length < TOTAL_CAP) {
+      perSource[item.source] = used + 1;
+      picked.push(item);
+    } else {
+      spare.push(item);
+    }
+  });
+  const items = picked.concat(spare).slice(0, TOTAL_CAP).sort((a, b) => b.date - a.date);
+
   let cursor = 0;
   async function worker() {
-    while (cursor < withBodies.length) {
-      const item = withBodies[cursor++];
+    while (cursor < items.length) {
+      const item = items[cursor++];
       item.content = await fetchArticle(item.link);
     }
   }
   await Promise.all(Array.from({ length: 8 }, worker));
 
-  return items.map((item) => ({
-    id: hashId(item.link),
-    title: item.title,
-    link: item.link,
-    source: item.source,
-    date: new Date(item.date).toISOString(),
-    image: item.image,
-    excerpt: item.excerpt || '',
-    content: item.content || []
-  }));
+  return {
+    sources,
+    caps: { perSource: PER_SOURCE_CAP, total: TOTAL_CAP },
+    items: items.map((item) => ({
+      id: hashId(item.link),
+      title: item.title,
+      link: item.link,
+      source: item.source,
+      date: new Date(item.date).toISOString(),
+      image: item.image,
+      excerpt: item.excerpt || '',
+      content: item.content || []
+    }))
+  };
+}
+
+export async function buildNews() {
+  const result = await buildNewsDetailed();
+  return result.items;
 }
 
 export async function onRequestGet(context) {
-  const cache = caches.default;
-  const key = new Request('https://yalla-sport.internal/api/news');
-  const hit = await cache.match(key);
-  if (hit) return hit;
+  const env = (context && context.env) || {};
 
-  let items = [];
-  let failure = '';
-  try {
-    items = await buildNews();
-  } catch (error) {
-    failure = String((error && error.message) || error);
+  // النسخة اللي بيجددها الـ Worker كل ربع ساعة في KV هي المصدر الأساسي.
+  if (env.STATS) {
+    try {
+      const cached = await env.STATS.get('news');
+      if (cached) {
+        return new Response(cached, {
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'cache-control': 'public, max-age=60, s-maxage=120',
+            'access-control-allow-origin': '*',
+            'x-news-source': 'kv'
+          }
+        });
+      }
+    } catch (error) { /* نكمّل ونبني بنفسنا */ }
   }
 
-  const body = JSON.stringify({ generatedAt: new Date().toISOString(), count: items.length, failure, items });
-  const response = new Response(body, {
+  let payload;
+  try {
+    const built = await buildNewsDetailed();
+    payload = { generatedAt: new Date().toISOString(), count: built.items.length, sources: built.sources, items: built.items };
+  } catch (error) {
+    payload = { generatedAt: new Date().toISOString(), count: 0, sources: [], items: [], failure: String((error && error.message) || error) };
+  }
+  return new Response(JSON.stringify(payload), {
     headers: {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'public, max-age=60, s-maxage=120',
-      'access-control-allow-origin': '*'
+      'access-control-allow-origin': '*',
+      'x-news-source': 'live-build'
     }
   });
-  if (items.length) context.waitUntil(cache.put(key, response.clone()));
-  return response;
 }

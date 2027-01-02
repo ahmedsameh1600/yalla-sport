@@ -1,0 +1,11 @@
+# The news refresher for يلا سبورت. Deploy with: wrangler deploy
+name = "yalla-news"
+main = "worker/index.js"
+compatibility_date = "2025-11-01"
+
+[[kv_namespaces]]
+binding = "NEWS"
+id = "2904a88c8b614b14818b0db03a7b93eb"
+
+[triggers]
+crons = ["*/15 * * * *"]
